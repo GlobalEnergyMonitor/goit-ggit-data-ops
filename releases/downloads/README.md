@@ -56,21 +56,21 @@ python terminal_exports.py --csv ../summary-sheets/2026-q4-lng-terminals/GEM-GGI
 
 [`.github/workflows/build-map-data.yml`](../../.github/workflows/build-map-data.yml)
 runs the CLI in map-only mode twice — GOIT (`goit_map_latest.geojson`) and
-GGIT gas pipelines (`ggit_map_latest.geojson`) — and publishes both files by
-force-pushing a single-commit orphan branch of this repo, `map-data` (so
-history never grows with data), which the
-[goit-ggit-interim-maps](https://github.com/GlobalEnergyMonitor/goit-ggit-interim-maps)
-maps fetch at runtime via `raw.githubusercontent.com` (free,
-CORS-enabled, ~5 min cache). Never commit to `map-data` by hand — it is
-overwritten on every build. Triggers: `repository_dispatch`
+GGIT gas pipelines (`ggit_map_latest.geojson`) — and commits both files into
+[oil-and-gas-maps](https://github.com/GlobalEnergyMonitor/oil-and-gas-maps) as
+`trackers/goit/` and `trackers/ggit/`, only when they changed. The push starts
+that repo's Pages build, and its maps also fetch the files at runtime via
+`raw.githubusercontent.com` (~5 min cache). Every change adds to that repo's
+history. Triggers: `repository_dispatch`
 (`routes-normalized`, fired by goit-ggit-pipeline-routes after it updates its
 `normalized` branch), a daily cron (catches sheet-only edits), and manual
 `workflow_dispatch` (with `upload: false` for dry runs and `dest_branch` for
 test branches). Guardrails in `write_map_geojson()` refuse to publish a
 degraded build (too few features / too small a file) or one raw can't serve
-(>95 MB; GitHub's blob limit is 100 MB). The only repo secret is
-`GDRIVE_API_CREDENTIALS` (service-account JSON content) — publishing uses the
-workflow's own `GITHUB_TOKEN`.
+(>95 MB; GitHub's blob limit is 100 MB). Repo secrets:
+`GDRIVE_API_CREDENTIALS` (service-account JSON content) and
+`OIL_AND_GAS_MAPS_DEPLOY_KEY` (private half of a write deploy key on
+oil-and-gas-maps).
 
 ## Requirements
 

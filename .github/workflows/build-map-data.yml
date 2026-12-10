@@ -1,12 +1,10 @@
 name: build map data
 
-# Rebuilds the GOIT and GGIT interim-map geojsons and publishes them by
-# force-pushing a single-commit orphan branch (`map-data`) of THIS repo, which
-# goit-ggit-interim-maps fetches at runtime via raw.githubusercontent.com
-# (free, CORS-enabled, ~5 min cache). The force-push keeps the branch at one
-# commit so repo history never grows with data. Both maps build in one job:
-# the branch is replaced wholesale each publish, so publishing one file alone
-# would delete the other.
+# Rebuilds the GOIT and GGIT interim-map geojsons and commits them into
+# GlobalEnergyMonitor/oil-and-gas-maps as trackers/goit/goit_map_latest.geojson
+# and trackers/ggit/ggit_map_latest.geojson. That push starts the maps' Pages
+# build; the maps also fetch the files at runtime via raw.githubusercontent.com
+# (~5 min cache). Nothing is committed when the files are unchanged.
 #
 # Triggers:
 #  - repository_dispatch 'routes-normalized': fired by the normalize-routes
@@ -17,10 +15,12 @@ name: build map data
 #  - workflow_dispatch: manual runs; `upload: false` builds without
 #    publishing, `dest_branch` can point at a test branch
 #
-# The GDRIVE_API_CREDENTIALS secret (service-account JSON) is what the
+# Secrets: GDRIVE_API_CREDENTIALS (service-account JSON) is what the
 # sheet-reading steps use; pipeline_exports.py takes the pygsheets path only
 # when that variable is set and reads through gws otherwise.
-# Publishing needs no secret — GITHUB_TOKEN pushes to this repo.
+# OIL_AND_GAS_MAPS_DEPLOY_KEY is the private half of a write deploy key on
+# oil-and-gas-maps. A push made with it, unlike one made with GITHUB_TOKEN,
+# starts that repo's workflows.
 
 on:
   repository_dispatch:
@@ -30,15 +30,15 @@ on:
   workflow_dispatch:
     inputs:
       dest_branch:
-        description: 'branch to publish the map geojson to'
-        default: map-data
+        description: 'oil-and-gas-maps branch to publish the map geojson to'
+        default: main
       upload:
         description: 'publish the result (uncheck for a dry run)'
         type: boolean
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 # Coalesce rapid route pushes: a newer trigger cancels an in-flight build.
 concurrency:
@@ -98,21 +98,30 @@ jobs:
           path: out/*.geojson
           retention-days: 5
 
-      - name: publish to map-data branch
+      - name: check out the maps repo
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
+        uses: actions/checkout@v4
+        with:
+          repository: GlobalEnergyMonitor/oil-and-gas-maps
+          ssh-key: ${{ secrets.OIL_AND_GAS_MAPS_DEPLOY_KEY }}
+          path: maps
+
+      - name: publish to oil-and-gas-maps
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
         env:
-          DEST_BRANCH: ${{ inputs.dest_branch || 'map-data' }}
-          GH_TOKEN: ${{ github.token }}
+          DEST_BRANCH: ${{ inputs.dest_branch || 'main' }}
         run: |
-          cd out
-          git init -q -b "$DEST_BRANCH"
+          cp out/goit_map_latest.geojson maps/trackers/goit/
+          cp out/ggit_map_latest.geojson maps/trackers/ggit/
+          cd maps
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ./*.geojson
-          git commit -q -m "map data build (${GITHUB_SHA::7}, ${{ github.event_name }})"
-          git push -q --force \
-            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            "HEAD:refs/heads/${DEST_BRANCH}"
-          for f in *.geojson; do
-            echo "published: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${DEST_BRANCH}/${f}"
-          done
+          git add trackers/goit/goit_map_latest.geojson trackers/ggit/ggit_map_latest.geojson
+          if git diff --cached --quiet; then
+            echo "no data changes"
+            exit 0
+          fi
+          git commit -q -m "refresh pipeline map data"
+          # the maps repo's own daily build may have pushed since the checkout
+          git pull -q --rebase
+          git push -q origin "HEAD:refs/heads/${DEST_BRANCH}"
